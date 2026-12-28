@@ -162,3 +162,12 @@ def test_dashboard_search_followups_commitments_and_team_privacy(client):
 
     audits = client.get("/api/v1/admin/audit-logs", headers=ananya).json()
     assert any(a["action"] == "EMAIL_SENT_APPROVED" for a in audits)
+
+    # Free Local Heuristic LLM test connection returns ok=True
+    ai_test = client.post(
+        "/api/v1/admin/ai-config/test",
+        headers=ananya,
+        json={"provider": "local_heuristic", "model_name": "worxpertise-local-agent-v1", "temperature": 0.3},
+    )
+    assert ai_test.status_code == 200
+    assert ai_test.json()["ok"] is True

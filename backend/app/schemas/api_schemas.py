@@ -158,6 +158,7 @@ class AIConfigUpdateRequest(BaseModel):
     model_name: str
     endpoint_url: str = ""
     api_key: Optional[str] = None
+    clear_api_key: bool = False
     temperature: float = Field(default=0.3, ge=0.0, le=1.0)
 
 

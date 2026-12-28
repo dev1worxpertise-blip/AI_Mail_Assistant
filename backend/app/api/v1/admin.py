@@ -2,10 +2,11 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.ai.llm_gateway import LLMGateway
 from app.core.audit import record_audit_event
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.security import encrypt_secret, get_current_user, require_roles
+from app.core.security import decrypt_secret, encrypt_secret, get_current_user, require_roles
 from app.integrations.email.factory import get_mailbox_provider
 from app.models.entities import AuditLog, Commitment, Email, FollowUp, SystemAIConfig, User
 from app.schemas.api_schemas import AIConfigUpdateRequest, RoleUpdateRequest
@@ -152,7 +153,9 @@ def update_ai_config(
     cfg.model_name = payload.model_name
     cfg.endpoint_url = payload.endpoint_url
     cfg.temperature = payload.temperature
-    if payload.api_key:
+    if payload.clear_api_key:
+        cfg.encrypted_api_key = ""
+    elif payload.api_key:
         cfg.encrypted_api_key = encrypt_secret(payload.api_key)
     db.commit()
     record_audit_event(
@@ -162,9 +165,41 @@ def update_ai_config(
         resource_id=cfg.id,
         user_id=admin_user.id,
         organization_id=admin_user.organization_id,
-        details={"provider": payload.provider, "model": payload.model_name, "api_key_rotated": bool(payload.api_key)},
+        details={
+            "provider": payload.provider,
+            "model": payload.model_name,
+            "api_key_rotated": bool(payload.api_key),
+            "api_key_cleared": payload.clear_api_key,
+        },
     )
-    return {"status": "updated", "provider": cfg.provider, "model_name": cfg.model_name, "has_api_key": bool(cfg.encrypted_api_key)}
+    return {
+        "status": "updated",
+        "provider": cfg.provider,
+        "model_name": cfg.model_name,
+        "has_api_key": bool(cfg.encrypted_api_key),
+    }
+
+
+@router.post("/ai-config/test")
+async def test_ai_config(
+    payload: AIConfigUpdateRequest,
+    admin_user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    """Tests connectivity to the chosen LLM provider without persisting or leaking API keys."""
+    existing = db.query(SystemAIConfig).filter(SystemAIConfig.organization_id == admin_user.organization_id).first()
+    api_key = payload.api_key
+    if not api_key and not payload.clear_api_key and existing and existing.encrypted_api_key:
+        api_key = decrypt_secret(existing.encrypted_api_key)
+
+    gateway = LLMGateway(
+        provider=payload.provider,
+        model=payload.model_name,
+        endpoint_url=payload.endpoint_url,
+        api_key=api_key,
+        temperature=payload.temperature,
+    )
+    return await gateway.test_connection()
 
 
 @router.get("/graph-permissions")
