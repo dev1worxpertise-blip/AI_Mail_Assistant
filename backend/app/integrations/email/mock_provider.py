@@ -376,6 +376,8 @@ class MockMailboxProvider(MailboxProvider):
         subject: str,
         body_text: str,
         reply_to_external_id: Optional[str] = None,
+        cc_emails: Optional[list[str]] = None,
+        reply_all: bool = False,
         access_token: Optional[str] = None,
     ) -> dict:
         return {
@@ -383,7 +385,10 @@ class MockMailboxProvider(MailboxProvider):
             "provider": "mock",
             "mailbox": mailbox_address,
             "to": to_email,
+            "cc": cc_emails or [],
+            "reply_all": reply_all,
             "subject": subject,
+            "web_link": "",
         }
 
     async def send_approved_message(
@@ -393,6 +398,8 @@ class MockMailboxProvider(MailboxProvider):
         subject: str,
         body_text: str,
         reply_to_external_id: Optional[str] = None,
+        cc_emails: Optional[list[str]] = None,
+        reply_all: bool = False,
         access_token: Optional[str] = None,
     ) -> dict:
         return {
@@ -400,9 +407,19 @@ class MockMailboxProvider(MailboxProvider):
             "provider": "mock",
             "mailbox": mailbox_address,
             "to": to_email,
+            "cc": cc_emails or [],
+            "reply_all": reply_all,
             "subject": subject,
             "note": "Simulated send in mock mode. Switch EMAIL_PROVIDER=graph with Entra ID credentials for live Exchange Online delivery.",
         }
+
+    async def set_read_status(
+        self,
+        external_id: str,
+        is_read: bool,
+        access_token: Optional[str] = None,
+    ) -> dict:
+        return {"status": "synced_mock", "provider": "mock", "is_read": bool(is_read)}
 
     async def health_check(self) -> dict:
         return {

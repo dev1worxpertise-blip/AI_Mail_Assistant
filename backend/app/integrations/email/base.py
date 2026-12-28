@@ -46,6 +46,8 @@ class MailboxProvider(ABC):
         subject: str,
         body_text: str,
         reply_to_external_id: Optional[str] = None,
+        cc_emails: Optional[list[str]] = None,
+        reply_all: bool = False,
         access_token: Optional[str] = None,
     ) -> dict:
         raise NotImplementedError
@@ -58,10 +60,35 @@ class MailboxProvider(ABC):
         subject: str,
         body_text: str,
         reply_to_external_id: Optional[str] = None,
+        cc_emails: Optional[list[str]] = None,
+        reply_all: bool = False,
         access_token: Optional[str] = None,
     ) -> dict:
         """Called ONLY after explicit user approval."""
         raise NotImplementedError
+
+    async def set_read_status(
+        self,
+        external_id: str,
+        is_read: bool,
+        access_token: Optional[str] = None,
+    ) -> dict:
+        return {"status": "skipped", "provider": self.provider_name, "is_read": is_read}
+
+    async def list_attachments(
+        self,
+        external_id: str,
+        access_token: Optional[str] = None,
+    ) -> list[dict]:
+        return []
+
+    async def download_attachment(
+        self,
+        external_id: str,
+        attachment_id: str,
+        access_token: Optional[str] = None,
+    ) -> tuple[bytes, str, str]:
+        raise NotImplementedError("Attachment download is not supported by this provider.")
 
     @abstractmethod
     async def health_check(self) -> dict:

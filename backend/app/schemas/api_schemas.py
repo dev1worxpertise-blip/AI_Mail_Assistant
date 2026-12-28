@@ -34,6 +34,17 @@ class DraftFeedbackRequest(BaseModel):
 class DraftSendRequest(BaseModel):
     approved_by_user: bool
     confirmation_token: str
+    cc_emails: list[str] = []
+    reply_all: bool = False
+
+
+class SaveOutlookDraftRequest(BaseModel):
+    cc_emails: list[str] = []
+    reply_all: bool = False
+
+
+class MarkReadRequest(BaseModel):
+    is_read: bool
 
 
 class WritingProfileCreate(BaseModel):

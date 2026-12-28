@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.ai.email_cleaner import clean_email_text
@@ -31,6 +32,8 @@ from app.schemas.api_schemas import (
     DraftSendRequest,
     DraftUpdateRequest,
     GenerateReplyRequest,
+    MarkReadRequest,
+    SaveOutlookDraftRequest,
 )
 
 router = APIRouter(prefix="/mail", tags=["Smart Inbox & Response"])
@@ -45,6 +48,7 @@ def _serialize_email_summary(e: Email) -> dict:
         "sender_name": e.sender_name,
         "sender_email": e.sender_email,
         "recipients": e.recipients_json,
+        "cc": e.cc_json or [],
         "received_at": e.received_at.isoformat(),
         "is_read": e.is_read,
         "is_automated": e.is_automated,
@@ -488,12 +492,15 @@ async def send_approved_draft(
     token = await get_valid_graph_token(db, conn)
 
     reply_subject = email.subject if email.subject.lower().startswith("re:") else f"Re: {email.subject}"
+    clean_cc = [c.strip() for c in payload.cc_emails if c.strip()]
     send_res = await provider.send_approved_message(
         mailbox_address=current_user.email,
         to_email=email.sender_email,
         subject=reply_subject,
         body_text=draft.edited_body,
         reply_to_external_id=email.external_id,
+        cc_emails=clean_cc,
+        reply_all=payload.reply_all,
         access_token=token or None,
     )
 
@@ -514,6 +521,7 @@ async def send_approved_draft(
             sender_name=current_user.full_name,
             sender_email=current_user.email,
             recipients_json=[{"name": email.sender_name, "email": email.sender_email}],
+            cc_json=[{"name": "", "email": addr} for addr in clean_cc],
             body_raw=draft.edited_body,
             body_cleaned=draft.edited_body,
             received_at=now,
@@ -535,6 +543,155 @@ async def send_approved_draft(
         resource_id=draft.id,
         user_id=current_user.id,
         organization_id=current_user.organization_id,
-        details={"to": email.sender_email, "subject": reply_subject, "provider": provider.provider_name},
+        details={
+            "to": email.sender_email,
+            "cc": clean_cc,
+            "reply_all": payload.reply_all,
+            "subject": reply_subject,
+            "provider": provider.provider_name,
+        },
     )
     return {"status": "sent", "draft_id": draft.id, "delivery": send_res}
+
+
+@router.patch("/messages/{email_id}/read")
+async def set_message_read_status(
+    email_id: str,
+    payload: MarkReadRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Marks an email read/unread locally and syncs directly back to Exchange Online via Graph."""
+    email = db.query(Email).filter(Email.id == email_id, Email.user_id == current_user.id).first()
+    if not email:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found.")
+
+    conn = db.query(MailboxConnection).filter(MailboxConnection.user_id == current_user.id).first()
+    provider = get_mailbox_provider(conn.provider if conn else None)
+    token = await get_valid_graph_token(db, conn)
+
+    sync_res = {"status": "local_only"}
+    if not email.external_id.startswith("sent-draft-"):
+        try:
+            sync_res = await provider.set_read_status(
+                external_id=email.external_id,
+                is_read=payload.is_read,
+                access_token=token or None,
+            )
+        except Exception as exc:
+            sync_res = {"status": "sync_warning", "detail": str(exc)}
+
+    email.is_read = payload.is_read
+    db.commit()
+    return {"id": email.id, "is_read": email.is_read, "sync": sync_res}
+
+
+@router.get("/messages/{email_id}/attachments")
+async def get_message_attachments(
+    email_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Lists non-inline file attachments from Exchange Online via Microsoft Graph."""
+    email = db.query(Email).filter(Email.id == email_id, Email.user_id == current_user.id).first()
+    if not email:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found.")
+
+    conn = db.query(MailboxConnection).filter(MailboxConnection.user_id == current_user.id).first()
+    provider = get_mailbox_provider(conn.provider if conn else None)
+    token = await get_valid_graph_token(db, conn)
+
+    try:
+        items = await provider.list_attachments(external_id=email.external_id, access_token=token or None)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Unable to fetch attachments from {provider.provider_name}: {exc}",
+        ) from exc
+    return {"email_id": email.id, "attachments": items}
+
+
+@router.get("/messages/{email_id}/attachments/{attachment_id}/download")
+async def download_message_attachment(
+    email_id: str,
+    attachment_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Streams an attachment securely through the authenticated backend."""
+    email = db.query(Email).filter(Email.id == email_id, Email.user_id == current_user.id).first()
+    if not email:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found.")
+
+    conn = db.query(MailboxConnection).filter(MailboxConnection.user_id == current_user.id).first()
+    provider = get_mailbox_provider(conn.provider if conn else None)
+    token = await get_valid_graph_token(db, conn)
+
+    try:
+        content, filename, content_type = await provider.download_attachment(
+            external_id=email.external_id,
+            attachment_id=attachment_id,
+            access_token=token or None,
+        )
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Attachment download failed: {exc}") from exc
+
+    safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
+
+
+@router.post("/drafts/{draft_id}/save-to-outlook")
+async def save_draft_to_outlook(
+    draft_id: str,
+    payload: SaveOutlookDraftRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Saves an edited AI reply directly into the user's Outlook Drafts folder via Microsoft Graph."""
+    draft = db.query(ResponseDraft).filter(ResponseDraft.id == draft_id, ResponseDraft.user_id == current_user.id).first()
+    if not draft:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found.")
+
+    email = db.query(Email).filter(Email.id == draft.email_id, Email.user_id == current_user.id).first()
+    if not email:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source email not found.")
+
+    conn = db.query(MailboxConnection).filter(MailboxConnection.user_id == current_user.id).first()
+    provider = get_mailbox_provider(conn.provider if conn else None)
+    token = await get_valid_graph_token(db, conn)
+
+    reply_subject = email.subject if email.subject.lower().startswith("re:") else f"Re: {email.subject}"
+    clean_cc = [c.strip() for c in payload.cc_emails if c.strip()]
+    try:
+        res = await provider.create_draft(
+            mailbox_address=current_user.email,
+            to_email=email.sender_email,
+            subject=reply_subject,
+            body_text=draft.edited_body,
+            reply_to_external_id=email.external_id,
+            cc_emails=clean_cc,
+            reply_all=payload.reply_all,
+            access_token=token or None,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to save draft to Outlook ({provider.provider_name}): {exc}",
+        ) from exc
+
+    record_audit_event(
+        db,
+        action="DRAFT_SAVED_TO_OUTLOOK",
+        resource_type="response_draft",
+        resource_id=draft.id,
+        user_id=current_user.id,
+        organization_id=current_user.organization_id,
+        details={"provider": provider.provider_name, "reply_all": payload.reply_all, "cc": clean_cc},
+    )
+    return res

@@ -21,6 +21,14 @@ export interface UserInfo {
   last_synced_at?: string | null;
 }
 
+export interface EmailAttachment {
+  id: string;
+  name: string;
+  content_type: string;
+  size: number;
+  is_inline?: boolean;
+}
+
 export interface EmailSummary {
   id: string;
   conversation_id: string;
@@ -29,6 +37,7 @@ export interface EmailSummary {
   sender_name: string;
   sender_email: string;
   recipients: Array<{ name: string; email: string }>;
+  cc?: Array<{ name: string; email: string }>;
   received_at: string;
   is_read: boolean;
   is_automated: boolean;

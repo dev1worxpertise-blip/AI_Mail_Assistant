@@ -102,11 +102,39 @@ def test_smart_response_and_explicit_send_approval_gate(client):
     )
     assert fb.status_code == 200
 
-    # Explicit approved send succeeds
+    # Save draft to Outlook Drafts (with CC + Reply-All)
+    saved_outlook = client.post(
+        f"/api/v1/mail/drafts/{draft_data['id']}/save-to-outlook",
+        headers=ananya,
+        json={"cc_emails": ["ops@worxpertise.com"], "reply_all": True},
+    )
+    assert saved_outlook.status_code == 200
+    assert saved_outlook.json()["reply_all"] is True
+
+    # Mark unread / read sync
+    read_resp = client.patch(
+        f"/api/v1/mail/messages/{target_id}/read",
+        headers=ananya,
+        json={"is_read": False},
+    )
+    assert read_resp.status_code == 200
+    assert read_resp.json()["is_read"] is False
+
+    # Attachments listing
+    att_resp = client.get(f"/api/v1/mail/messages/{target_id}/attachments", headers=ananya)
+    assert att_resp.status_code == 200
+    assert "attachments" in att_resp.json()
+
+    # Explicit approved send succeeds (with CC + Reply-All)
     sent = client.post(
         f"/api/v1/mail/drafts/{draft_data['id']}/send",
         headers=ananya,
-        json={"approved_by_user": True, "confirmation_token": draft_data["confirmation_token"]},
+        json={
+            "approved_by_user": True,
+            "confirmation_token": draft_data["confirmation_token"],
+            "cc_emails": ["ops@worxpertise.com"],
+            "reply_all": True,
+        },
     )
     assert sent.status_code == 200
     assert sent.json()["status"] == "sent"

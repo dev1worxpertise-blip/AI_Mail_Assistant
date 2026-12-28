@@ -4,6 +4,7 @@ import { ShieldCheck, X } from 'lucide-react';
 interface ConfirmSendModalProps {
   open: boolean;
   recipient: string;
+  ccList?: string[];
   subject: string;
   body: string;
   tone: string;
@@ -16,6 +17,7 @@ interface ConfirmSendModalProps {
 export const ConfirmSendModal: React.FC<ConfirmSendModalProps> = ({
   open,
   recipient,
+  ccList,
   subject,
   body,
   tone,
@@ -50,6 +52,12 @@ export const ConfirmSendModal: React.FC<ConfirmSendModalProps> = ({
           <div className="grid grid-cols-[72px_1fr] gap-y-2 text-xs">
             <span className="font-medium text-slate-500">To</span>
             <span className="font-medium text-slate-900">{recipient}</span>
+            {ccList && ccList.length > 0 && (
+              <>
+                <span className="font-medium text-slate-500">CC</span>
+                <span className="font-medium text-slate-700 break-all">{ccList.join(', ')}</span>
+              </>
+            )}
             <span className="font-medium text-slate-500">Subject</span>
             <span className="font-medium text-slate-900">{subject}</span>
             <span className="font-medium text-slate-500">Tone</span>
