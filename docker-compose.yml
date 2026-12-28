@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: worxpertise-mail-postgres
+    environment:
+      POSTGRES_DB: worxpertise_mail
+      POSTGRES_USER: worxpertise
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-worxpertise_dev_pw}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U worxpertise -d worxpertise_mail"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    container_name: worxpertise-mail-api
+    environment:
+      DATABASE_URL: postgresql+psycopg://worxpertise:${POSTGRES_PASSWORD:-worxpertise_dev_pw}@postgres:5432/worxpertise_mail
+      ALLOW_DEMO_AUTH: ${ALLOW_DEMO_AUTH:-true}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mock}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-change-in-production-jwt-secret}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-dev-change-in-production-encryption-key}
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+      ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-local_heuristic}
+      LLM_MODEL: ${LLM_MODEL:-worxpertise-local-agent-v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_ENDPOINT_URL: ${LLM_ENDPOINT_URL:-}
+      CORS_ORIGINS: http://localhost:5173,http://localhost:3000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: worxpertise-mail-web
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000/api/v1
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
